@@ -88,10 +88,12 @@ ciphertext                                 -> plaintext[0:16]
 0441cb629d15934289ef55deda9a8bd9 68ee405f  -> aa01 01 00...   state = ON
 ```
 - So `aa01`=state (00/01), and the whole legacy opcode set applies, just ECB-wrapped.
-- Bytes **16–19** are a separate trailer (constant-ish `68ee40`+flag). Reported elsewhere
-  to be RC4-encrypted over bytes 16–19; carries the tail payload + XOR checksum. TBD exactly.
-- Commands presumably = encrypt a legacy frame (e.g. `3301 01` on / `3301 00` off) the same way
-  and write to `2b11`. Auth (`aab1`/`33b2`) requirement under encryption: TBD.
+- Bytes **16–19** are a separate trailer. **[RESOLVED]** It is RC4 (same key) XOR over
+  bytes 16–19, and the XOR checksum (byte 19) lives inside that region — see the verified
+  frame-format section. Not TBD.
+- Commands = encrypt a legacy frame (`3301 01` on / `3301 00` off) and write to `2b11`.
+  **[RESOLVED]** No `aab1`/`33b2` auth is needed; the `e701`/`e702` session is the only
+  requirement, and it is universal.
 
 ## Read path = SOLVED; cadence + control notes (2026-12-02)
 - Reads are **push-only** (no on-demand query): sending an encrypted `aa01`/`aa00`/`aa06`
@@ -129,7 +131,9 @@ app->plug  <16-byte SESSION-encrypted command>   plug->app <echo/ack>
 Example session 1 (PSK-decrypted outer layer):
   write e701 a91fff03b11978e7fff0f02345b7 ; notify e701 3f6d9ac7f5224f7caad704325f8c
   write e702 8bd77f8e70be842a01a8a3ae8b50 ; cmd 5c5ebac34ea0407337df2066b2640553
-TODO: session-key derivation algorithm (from reference impl), then forge command.
+**[RESOLVED]** Session key = `decrypt_psk(e701_response)[2:18]` (the 16 bytes after the
+`e701` opcode). Commands are then AES+RC4-encrypted with that key. Fully implemented in
+`protocol.py` and verified against captured session traffic.
 
 ## CONTROL = SOLVED (2026-12-03) — full handshake + session key
 Decrypting captured commands with the session key yields clean legacy opcodes:
@@ -197,7 +201,7 @@ handshake) and/or by plaintext capture on "4".
 | `331f 02 XX` | W→N | **child-lock set** | `02 01`=lock, `02 00`=unlock. Ack `331f 00`. |
 | `33b4 <slot><act><hh><mm><days>` | W→N | **set timer / weekly schedule entry** | captured `33b4 00 81 00 00 95`: slot `00`, action `0x81` (0x80 enabled + 0x01 turn-ON; `0x80` alone = turn-OFF), time `00:00`, **day mask** `0x95` = `0x80`(enabled) + Mon`0x01` + Wed`0x04` + Fri`0x10`. Day bits: Mon=1,Tue=2,Wed=4,Thu=8,Fri=0x10,Sat=0x20,Sun=0x40. Ack `33b4 00`. |
 | `3315 00` | W→N | **clear / delete schedule** | sent when deleting the timer; ack `3315 00`. |
-| `ab02 …` / `ab00 …` | W→N | timer-list read | `ab02 02 0002` → `ab00 01 0003 0202 0002` (schedule enumeration; exact layout TBD). |
+| `ab02 …` / `ab00 …` | W→N | descriptor (NOT the schedule) | `ab02 02 00XX` → `ab00 01 0003 0202 00XX`; the trailing byte only echoes the query index — see "Schedule read-back" below. |
 | `ac01 <idx>` / `ac00 …` / `acff …` | W→N | energy-history read | multi-part reply carrying a timestamp + per-interval samples (used by the "Today / Accumulated" view). |
 | `33b2 <key8>` | W→N | **session auth** | app sends an 8-byte key it has stored; ack `33b2 00`. Not required for bare on/off, but the app does it for a full session. |
 | `aab0 01`/`00`, `aa1a`, `aa27`, `aa17` | W→N | misc queries (unconfirmed) | all returned `00` on an idle plug; likely feature-enable / notification-subscribe flags. |
@@ -265,14 +269,38 @@ not push-only. Both plugs returned byte-identical structures (e.g. `aa16` =
 | `aa06`/`aa20`/`aa21` | version strings (ascii) | see firmware table |
 | `aa16` | indicator-light config | `EN SH SM EH EM MODE` (mirrors `3316`) |
 | `aa1f` | child-lock state | `00`/`01` |
-| `ab02` → `ab00` | timer/schedule list | `ab00 01 0003 0202 0002 …` (entry enumeration; layout TBD) |
+| `ab02` → `ab00` | fixed descriptor (not a schedule list) | `ab00 01 0003 0202 00XX` echoes query index only — see "Schedule read-back" |
+| `aab4`/`aab5`/`aab0` | mirror-reads of `33b4`/`33b5`/`33b0` | return all-zeros — timers do **not** read back |
 | `ac01 <idx>` → `ac00`/`acff` | energy-history read | multipart; carries a u32 timestamp + interval samples (powers the "Today / Accumulated" view) |
 | `aab0`,`aa1a`,`aa27`,`aa17` | misc (feature-enable / notify-subscribe?) | return `00` when idle; unconfirmed |
 | `eeaa 00` | generic ack / event push | — |
 
-### Features seen but not fully decoded
-- **Power Alert** (Settings → Alarm Power / Shutdown Power): over-power thresholds;
-  row was inactive with no load attached — likely cloud-stored or an `ac`-family write.
+### Schedule read-back — NOT available over BLE (2026-12-03, pass 3)
+Probed on plug "4" after writing a distinctive timer (`33b4` slot 0 = ON 07:15
+Mon+Tue, mask `0x83`). None of the candidate read opcodes reflect it:
+- `ab02`/`ab00`: `ab00 01 0003 0202 00 0X` is a **fixed descriptor** — the trailing
+  byte just echoes the index argument of the `ab02` query; the timer's hh/mm/mask
+  bytes never appear. Not a schedule enumeration.
+- `aab4`/`aab5`/`aab0` (mirror-read of `33b4`/`33b5`/`33b0`): return all-zeros, echoing
+  only the slot index byte if one is supplied. No stored timer.
+- `aa15`, `ab01`, `aaab`: empty / unrelated.
+
+**Conclusion:** `33b4` (weekly timer) and `3315`/`3316`-style schedule writes are
+**accepted and acked**, but there is **no BLE read-back**, so we cannot confirm the
+plug stores or fires them locally. Combined with the friendly-name finding (cloud-only),
+schedules are most likely **cloud-managed**. The library still exposes
+`set_schedule`/`clear_schedule` (they ack cleanly) but documents them as **unverified**:
+do not rely on a locally-set weekly timer actually firing until confirmed by waiting out
+a real trigger.
+
+### Features seen but not fully decoded (blocked on a powered load)
+These all require a plug with an active electrical load attached, which was not available
+during capture (every test plug read 0 A / 0 W):
+- **Current / power scaling** (`ee19` bytes `[10:12]`, `[12:15]`): voltage ÷100 is
+  confirmed; the ÷100 divisors for current and power are inferred from the H5080 layout
+  and unverified against a known load.
+- **Power Alert** (Settings → Alarm Power / Shutdown Power): over-power thresholds; row
+  was inactive with no load — likely cloud-stored or an `ac`-family write.
 - **Timed Monitoring**: greyed out without an active load.
 - **Auto-off** distinct opcode vs `33b0`: needs a clean capture with a load.
 - `ac`-family energy-history full record layout.

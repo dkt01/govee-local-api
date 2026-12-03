@@ -23,7 +23,7 @@ The pre-shared key is the ASCII string ``MakingLifeSmarte``.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -262,16 +262,6 @@ class IndicatorConfig:
     always_on: bool
     start: tuple[int, int]
     end: tuple[int, int]
-
-
-@dataclass(frozen=True)
-class ScheduleEntry:
-    slot: int
-    turn_on: bool
-    hour: int
-    minute: int
-    days: set[int] = field(default_factory=set)
-    enabled: bool = True
 
 
 def parse_state(pt: bytes) -> bool:

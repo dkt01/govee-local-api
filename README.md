@@ -21,8 +21,13 @@ The BLE protocol was reverse-engineered from live captures; see
 | Discover plugs on-air | ✅ stable |
 | Child-lock (Safety Lock) read/set | 🧪 beta |
 | Indicator-light read/set | 🧪 beta |
-| Weekly schedule set / clear | 🧪 experimental |
+| Weekly schedule set / clear | ⚠️ acked but unverified (no read-back; likely cloud-managed) |
 | Auto on/off countdown | 🧪 experimental |
+
+> **Schedules:** `set_schedule`/`clear_schedule` (opcode `33b4`/`3315`) are accepted and
+> acked by the plug, but there is **no BLE read-back** of timers (all mirror-read opcodes
+> return empty), so local persistence/firing is unverified — Govee likely manages weekly
+> schedules in the cloud. Use with that caveat. See [`docs/protocol.md`](docs/protocol.md).
 
 > **Device names:** the friendly names you set in the Govee app ("3", "Desk grow
 > light") are stored in your Govee **cloud account**, not on the plug. Over local BLE

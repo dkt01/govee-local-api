@@ -31,7 +31,6 @@ from .exceptions import (
 from .protocol import (
     IndicatorConfig,
     PowerReading,
-    ScheduleEntry,
     parse_advertisement_state,
 )
 
@@ -42,7 +41,6 @@ __all__ = [
     "DiscoveredDevice",
     "PowerReading",
     "IndicatorConfig",
-    "ScheduleEntry",
     "discover",
     "find_device",
     "connect_by_address",
