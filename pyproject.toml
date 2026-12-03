@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "govee-h5086"
+version = "0.1.0"
+description = "Local BLE control + energy monitoring for the Govee H5086 smart plug"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "dkt01" }]
+keywords = ["govee", "h5086", "smart-plug", "bluetooth", "ble", "home-assistant"]
+dependencies = [
+    "bleak>=0.22",
+    "cryptography>=41",
+]
+
+[project.optional-dependencies]
+# For Home Assistant / Bluetooth-proxy use: more robust connect with backoff.
+ha = [
+    "bleak-retry-connector>=3.5",
+]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+govee-h5086 = "govee_h5086.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/govee_h5086"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ANN", "ASYNC"]
+ignore = ["ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN"]
+"research/*" = ["ANN", "E", "F", "B"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
