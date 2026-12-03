@@ -294,16 +294,16 @@ do not rely on a locally-set weekly timer actually firing until confirmed by wai
 a real trigger.
 
 ### Features seen but not fully decoded (blocked on a powered load)
-These all require a plug with an active electrical load attached, which was not available
-during capture (every test plug read 0 A / 0 W):
-- **Current / power scaling** (`ee19` bytes `[10:12]`, `[12:15]`): voltage ÷100 is
-  confirmed; the ÷100 divisors for current and power are inferred from the H5080 layout
-  and unverified against a known load.
+These require a plug with an active load AND the app HCI-snoop capture setup:
 - **Power Alert** (Settings → Alarm Power / Shutdown Power): over-power thresholds; row
   was inactive with no load — likely cloud-stored or an `ac`-family write.
 - **Timed Monitoring**: greyed out without an active load.
 - **Auto-off** distinct opcode vs `33b0`: needs a clean capture with a load.
-- `ac`-family energy-history full record layout.
+- `ac`-family energy-history full record layout: a bare `ac01`/`ac00` session query gets
+  **no reply** (probed on a loaded plug) — the request almost certainly needs a
+  date/index payload only visible in an app HCI capture. Low priority: the app's
+  "Today / Accumulated" view is cosmetic; HA derives energy from the live `ee19`
+  accumulator (`total_increasing`), so this is not needed for the integration.
 
 **Transport rule for the library:** always open the `e701`/`e702` session and use the
 session key — it works on every plug in every provisioning state. Do not use plaintext
@@ -339,8 +339,9 @@ Notes for the integration:
 - Prefer the live `ee19` **push**: subscribe to notifications and update sensors as they
   arrive (no polling). Fall back to an `aa19` query for an immediate reading on connect.
 - Voltage/current/power are instantaneous; power factor is integer percent.
-- **Scaling caveat:** voltage ÷100 is confirmed against captures (120.79 V). The
-  current ÷100 and power ÷100 factors are inferred from the H5080 record layout — every
-  H5086 frame captured so far was a *no-load* plug (0 A / 0 W), so those two divisors are
-  not yet confirmed against a known load. Verify with a resistive load (e.g. a ~40 W bulb)
-  before treating current/power magnitudes as exact.
+- **Scaling — VERIFIED under load (2026-12-03).** Captured a grow-light plug drawing
+  ~16 W: `aa19 000149 00000f 2e84 0011 000664 52` → uptime 329 s, energy 1.5 Wh,
+  **119.08 V, 0.17 A, 16.36 W, pf 82 %**. `V × A × pf ≈ 16.3 W` matches the reported
+  power, confirming the ÷100 divisors for both current and power (a ÷1000 current would
+  be 10× too small and break the relation). Voltage ÷100 and energy ÷10 were already
+  confirmed. All `ee19`/`aa19` field scalings are now verified.

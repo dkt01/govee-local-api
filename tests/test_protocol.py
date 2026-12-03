@@ -99,6 +99,22 @@ def test_parse_power_aa19_with_voltage():
     assert r.voltage == 120.20
 
 
+def test_parse_power_under_real_load():
+    # captured from a grow-light plug drawing ~16 W (confirms current/power /100 scaling)
+    pt = bytes.fromhex("aa1900014900000f2e840011000664520000007f")
+    assert p.frame_valid(pt)
+    r = p.parse_power(pt)
+    assert r.uptime_s == 329
+    assert r.energy_wh == 1.5           # [5:8]=0x0f=15, /10
+    assert r.voltage == 119.08          # [8:10]=0x2e84=11908, /100
+    assert r.current == 0.17            # [10:12]=0x0011=17, /100
+    assert r.power == 16.36             # [12:15]=0x000664=1636, /100
+    assert r.power_factor == 82         # [15]=0x52
+    assert r.has_load is True
+    # V x I x pf ~= P confirms the /100 divisors (a /1000 current would be 10x too small)
+    assert abs(r.voltage * r.current * r.power_factor / 100 - r.power) < 1.0
+
+
 def test_parse_indicator():
     pt = bytes.fromhex("aa16010000173b01000000000000000000000090")
     ind = p.parse_indicator(pt)
