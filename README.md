@@ -1,4 +1,4 @@
-# govee-h5086
+# govee-local-api
 
 A Python library for local **Bluetooth LE** control and **energy monitoring** of the
 Govee **H5086** smart plug. It needs no cloud and no internet.
@@ -208,7 +208,7 @@ The library uses [`bleak`](https://github.com/hbldh/bleak) and
 
 ## License
 
-MIT
+[BSD](LICENSE)
 
 > Trademarks: "Govee" is a trademark of its owner. This is an independent, unofficial
 > project. Its purpose is interoperability with hardware that the user owns.
