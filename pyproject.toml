@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "govee-h5086"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local BLE control + energy monitoring for the Govee H5086 smart plug"
 readme = "README.md"
 requires-python = ">=3.10"

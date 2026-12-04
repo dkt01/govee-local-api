@@ -29,18 +29,36 @@ from .exceptions import (
     NotConnectedError,
 )
 from .protocol import (
+    MAX_TIMERS,
+    POWER_ALERT_ALARM,
+    POWER_ALERT_SHUTDOWN,
+    Countdown,
+    EnergyBucket,
     IndicatorConfig,
+    MonitorStatus,
+    PowerAlert,
+    PowerAlertConfig,
     PowerReading,
+    Timer,
     parse_advertisement_state,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "GoveeH5086",
     "DiscoveredDevice",
     "PowerReading",
     "IndicatorConfig",
+    "Countdown",
+    "Timer",
+    "PowerAlert",
+    "PowerAlertConfig",
+    "MonitorStatus",
+    "EnergyBucket",
+    "MAX_TIMERS",
+    "POWER_ALERT_ALARM",
+    "POWER_ALERT_SHUTDOWN",
     "discover",
     "find_device",
     "connect_by_address",

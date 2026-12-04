@@ -11,23 +11,36 @@ The BLE protocol was reverse-engineered from live captures; see
 
 ## Features
 
-| Capability | Status |
-|---|---|
-| Read on/off state | ✅ stable |
-| Turn on / off | ✅ stable |
-| Energy monitoring (V / A / W / Wh / power-factor) | ✅ stable |
-| Firmware / version info | ✅ stable |
-| Passive on/off state from advertisement (no connection) | ✅ stable |
-| Discover plugs on-air | ✅ stable |
-| Child-lock (Safety Lock) read/set | 🧪 beta |
-| Indicator-light read/set | 🧪 beta |
-| Weekly schedule set / clear | ⚠️ acked but unverified (no read-back; likely cloud-managed) |
-| Auto on/off countdown | 🧪 experimental |
+| Capability | API | Status |
+|---|---|---|
+| Read on/off state (also passively from the advertisement) | `get_state`, `discover` | ✅ verified |
+| Turn on / off | `turn_on`, `turn_off`, `set_power` | ✅ verified |
+| Live V / A / W / power factor (pushed every ~5 s while connected) | `get_power`, `add_power_callback` | ✅ verified |
+| Today's energy (Wh) and on-time (reset at local midnight) | `get_power` | ✅ verified |
+| Last hour in 10-minute buckets | `get_last_hour` | ✅ verified |
+| Hourly energy/runtime history (since last boot/clear) | `get_history` | ✅ verified |
+| Clear energy data | `clear_energy` | ✅ verified |
+| Weekly timers / one-shot timers (10 on-device slots, read back) | `get_timers`, `add_timer`, `set_timer`, `delete_timer`, `clear_timers` | ✅ verified (see note) |
+| Auto-on / auto-off countdowns (with remaining time) | `set_countdown`, `get_countdown`, `cancel_countdown` | ✅ verified |
+| Power alert: alarm and auto-shutdown thresholds | `set_power_alert`, `get_power_alert` | ✅ set/read verified |
+| Timed monitoring | `start_monitor`, `get_monitor`, `cancel_monitor` | 🧪 energy result field unverified |
+| Child lock (Safety Lock) | `get_child_lock`, `set_child_lock` | ✅ verified |
+| Indicator LED (off / always / time window) | `get_indicator`, `set_indicator` | ✅ verified |
+| Versions, WiFi MAC | `get_versions`, `get_wifi_mac` | ✅ verified |
+| Clock sync (automatic on connect) | `sync_time` | ✅ verified |
 
-> **Schedules:** `set_schedule`/`clear_schedule` (opcode `33b4`/`3315`) are accepted and
-> acked by the plug, but there is **no BLE read-back** of timers (all mirror-read opcodes
-> return empty), so local persistence/firing is unverified — Govee likely manages weekly
-> schedules in the cloud. Use with that caveat. See [`docs/protocol.md`](docs/protocol.md).
+Every API above was live-tested on two plugs (`research/ble/live_test.py`).
+
+> **Timers** run on the plug, with no app or cloud needed. One-shot and weekly timers
+> switched a WiFi-connected plug at the set minute. A plug that was **not** joined to
+> WiFi stored and evaluated its timers but did not switch the relay. If you depend on
+> timers, keep the plug provisioned on WiFi, or drive schedules from Home Assistant.
+> Countdowns fire on every plug. Schedules made in the Govee app's *Smart / Auto Run*
+> section are cloud automations, not on-device timers.
+
+> **Connection:** the plug drops a BLE link after about 10 s with no traffic. While
+> connected, the library sends a keepalive poll every 4 s (`keepalive=None` turns it
+> off, for connect-poll-disconnect use).
 
 > **Device names:** the friendly names you set in the Govee app ("3", "Desk grow
 > light") are stored in your Govee **cloud account**, not on the plug. Over local BLE
@@ -61,7 +74,15 @@ async def main():
     async with GoveeH5086(plugs[0]) as plug:
         await plug.turn_on()
         r = await plug.get_power()
-        print(f"{r.voltage} V  {r.power} W  {r.energy_wh} Wh")
+        print(f"{r.voltage} V  {r.power} W  today {r.energy_wh} Wh")
+
+        # on-device schedule: weekdays 06:45 on, one-shot 23:05 off
+        await plug.add_timer(turn_on=True, hour=6, minute=45, days={0, 1, 2, 3, 4})
+        await plug.add_timer(turn_on=False, hour=23, minute=5)
+        print(await plug.get_timers())
+
+        await plug.set_countdown(False, 90)        # auto-off in 90 min
+        print(await plug.get_last_hour())          # 10-minute energy buckets
 
         # live energy stream (the plug pushes ~every 5 s)
         plug.add_power_callback(lambda r: print("push:", r.power, "W"))
@@ -74,12 +95,30 @@ asyncio.run(main())
 
 ```bash
 python -m govee_h5086 scan
-python -m govee_h5086 state  --address D0:C9:07:93:C7:83
-python -m govee_h5086 on     --address D0:C9:07:93:C7:83
-python -m govee_h5086 power  --address D0:C9:07:93:C7:83
-python -m govee_h5086 info   --address D0:C9:07:93:C7:83
-python -m govee_h5086 monitor --address D0:C9:07:93:C7:83 -n 5
+A=--address=D0:C9:07:93:C7:83
+python -m govee_h5086 state $A          # / on / off
+python -m govee_h5086 power $A          # V A W pf + today's energy and on-time
+python -m govee_h5086 info $A           # versions, MAC, lock, LED, alerts, countdowns
+python -m govee_h5086 monitor $A -n 5   # stream pushed power reports
+python -m govee_h5086 timers $A
+python -m govee_h5086 timer-add $A --on --at 06:45 --days mon,tue,wed,thu,fri
+python -m govee_h5086 timer-del $A 0    # / timer-clear
+python -m govee_h5086 countdown $A --off 90     # 0 cancels
+python -m govee_h5086 alert $A --shutdown 1500  # 0 disables
+python -m govee_h5086 childlock $A on
+python -m govee_h5086 indicator $A always       # on (time window) / off
+python -m govee_h5086 lasthour $A
+python -m govee_h5086 history $A --hours 24
 ```
+
+## Research tools
+
+- `research/ble/snoop_decode.py`: decodes an Android `btsnoop_hci.log`. It recovers
+  each connection's session key and prints plaintext frames for both GATT channels.
+- `research/ble/session_probe.py ADDR aa19 "ac01 0d" "@hist <start> <end>"`: opens a
+  session and sends raw opcodes.
+- `research/ble/live_test.py ADDR`: end-to-end test of every API. It restores the
+  plug's settings, but it toggles the relay.
 
 ## Device names & selection
 
@@ -130,8 +169,9 @@ This library stands on community reverse-engineering. Huge thanks to:
 
 Our own contribution on top of the above: the full H5086 **control** path (the
 `e701`/`e702` session + `3301` on/off verified against app captures), the complete
-write/read opcode map (timer `33b4`, child-lock `331f`, indicator `3316`, auto-countdown
-`33b0`, time-sync `33b5`), the advertisement power-state byte, the finding that
+write/read opcode map (timers `33b4`/`3315`/`ac01 13`, countdowns `33b0`/`aab0`, power
+alert `3328`, timed monitoring `331a`, child-lock `331f`, indicator `3316`, time-sync
+`33b5`, energy statistics `ac01 0d` and the hourly-history channel), the advertisement power-state byte, the finding that
 plaintext-vs-encrypted is a provisioning *state* (not a hardware revision), and this
 async, proxy-friendly Python library — all in [`docs/protocol.md`](docs/protocol.md).
 

@@ -77,7 +77,7 @@ async def test_get_power_fields(plug_and_fake):
     plug, _ = plug_and_fake
     r = await plug.get_power()
     assert r.voltage == 120.20
-    assert r.uptime_s == 60
+    assert r.runtime_today_s == 60
 
 
 async def test_concurrent_same_opcode_both_resolve(plug_and_fake):
@@ -157,3 +157,49 @@ async def test_request_raises_when_not_connected():
     plug = GoveeH5086("AA:BB:CC:DD:EE:FF")
     with pytest.raises(NotConnectedError):
         await plug.get_state()
+
+
+async def test_unsolicited_zero_checksum_state_push(plug_and_fake):
+    plug, _ = plug_and_fake
+    seen: list[bool] = []
+    plug.add_state_callback(seen.append)
+    plug._handle_frame(p.encrypt(bytes.fromhex("aa01010000000000000000000000000000000000"), KEY))
+    assert plug.state is True and seen == [True]
+
+
+async def test_get_timers_multiframe(plug_and_fake):
+    plug, fake = plug_and_fake
+
+    async def write(_c, data, response=False):
+        pt = p.decrypt(data, KEY)
+        if pt[:3] == bytes.fromhex("ac0113"):
+            for h in ("ac0002000c0113000204d18002008000121680e1", "acff81121a88811225ff81001fff00000000007a"):
+                fake.loop.call_soon(fake.on_frame, p.encrypt(bytes.fromhex(h), KEY))
+
+    fake.write_gatt_char = write
+    timers = await plug.get_timers()
+    assert len(timers) == 6 and timers[3].days == frozenset({3})
+
+
+async def test_get_history_collects_data_channel(plug_and_fake):
+    plug, fake = plug_and_fake
+    fake.start_notify = None
+
+    async def start_notify(_c, _cb):
+        return None
+
+    async def write(char, data, response=False):
+        pt = p.decrypt(data, KEY)
+        if pt[:2] == p.OP_HIST_REQUEST and char == p.HISTORY_CTRL_CHAR:
+            loop = fake.loop
+            begin = p.encrypt(bytes.fromhex("ee020000000000000000000000000000000000ec"), KEY)
+            loop.call_soon(plug._handle_frame, begin, "ctrl")
+            for h in ("000000003c00a5ffffffffffffffffffffffff99", "000100000a001cffffffffffffffffffffffff17"):
+                loop.call_soon(plug._handle_frame, p.encrypt(bytes.fromhex(h), KEY), "data")
+            end = p.encrypt(bytes.fromhex("ee010002000000000000000000000000000000ed"), KEY)
+            loop.call_soon(plug._handle_frame, end, "ctrl")
+
+    fake.start_notify = start_notify
+    fake.write_gatt_char = write
+    recs = await plug.get_history(0x6B11F470, 0x6B121090)
+    assert [(r.runtime_min, r.energy_wh) for r in recs] == [(60, 16.5), (10, 2.8)]
