@@ -16,7 +16,6 @@ import asyncio
 import os
 
 from bleak import BleakClient, BleakScanner
-
 from control import PSK, build_plain, decrypt, encrypt  # type: ignore
 
 WRITE = "00010203-0405-0607-0809-0a0b0c0d2b11"

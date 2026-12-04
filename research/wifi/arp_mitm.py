@@ -24,8 +24,8 @@ import time
 
 from scapy.all import (  # type: ignore[import-untyped]
     ARP,
-    Ether,
     IP,
+    Ether,
     PcapNgWriter,
     conf,
     get_if_hwaddr,
