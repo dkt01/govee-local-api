@@ -29,6 +29,7 @@ and frame format, see [`docs/protocol.md`](docs/protocol.md).
 | Child lock (Safety Lock) | `get_child_lock`, `set_child_lock` | ✅ verified |
 | Indicator LED (off / always on / time window) | `get_indicator`, `set_indicator` | ✅ verified |
 | Versions, WiFi MAC | `get_versions`, `get_wifi_mac` | ✅ verified |
+| Identify: flash the LED to find a plug (the same flash as the app's "Pairing" step) | `identify` | ✅ verified |
 | Clock sync (automatic on connect) | `sync_time` | ✅ verified |
 
 We tested every API above live on two plugs with `research/ble/live_test.py`.
@@ -44,6 +45,11 @@ We tested every API above live on two plugs with `research/ble/live_test.py`.
 > **Connection:** the plug drops a BLE link after about 10 s with no traffic. While the
 > library is connected, it sends a keepalive poll every 4 s. To connect, poll and
 > disconnect instead, set `keepalive=None`.
+
+> **Identify:** `identify()` makes the plug flash its LED. The relay and the settings do
+> not change. The plug stops the flash after about 30 s. The flash also stops when the
+> BLE link drops. To flash for a shorter time, disconnect early. Use this command to
+> find the physical plug that has a given address.
 
 > **Device names:** your Govee **cloud account** keeps the names that you set in the
 > app ("3", "Desk grow light"). The plug does not keep them. Over local BLE, only the
@@ -102,6 +108,7 @@ A=--address=D0:C9:07:93:C7:83
 python -m govee_h5086 state $A          # / on / off
 python -m govee_h5086 power $A          # V A W pf + today's energy and on-time
 python -m govee_h5086 info $A           # versions, MAC, lock, LED, alerts, countdowns
+python -m govee_h5086 identify $A --seconds 10  # flash the LED to find the plug
 python -m govee_h5086 monitor $A -n 5   # print pushed power reports
 python -m govee_h5086 timers $A
 python -m govee_h5086 timer-add $A --on --at 06:45 --days mon,tue,wed,thu,fri

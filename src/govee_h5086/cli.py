@@ -4,6 +4,7 @@ Commands (all but ``scan`` take ``--address ADDR``):
     scan                         list nearby H5086 plugs (+ passive on/off state)
     state | on | off             read / set on-off
     power                        voltage/current/power + today's energy/runtime
+    identify [--seconds N]       flash the LED for N s (default 30, plug max ~30) to find the plug
     info                         versions, wifi MAC, child-lock, indicator, alerts, countdowns
     monitor [-n N]               stream pushed power reports
     timers                       list on-device timers
@@ -115,6 +116,8 @@ def main(argv: list[str] | None = None) -> None:  # noqa: C901 - flat dispatcher
     cmd("childlock").add_argument("value", choices=["on", "off"])
     cmd("indicator").add_argument("value", choices=["on", "off", "always"])
     cmd("history").add_argument("--hours", type=int, default=24)
+    cmd("identify").add_argument("--seconds", type=float, default=30.0,
+                                 help="seconds to keep the link open. The plug stops after ~30 s.")
 
     a = ap.parse_args(argv)
     if a.cmd == "scan":
@@ -132,6 +135,10 @@ def main(argv: list[str] | None = None) -> None:  # noqa: C901 - flat dispatcher
             print(_fmt_power(await plug.get_power()))
         elif c == "info":
             await _info(plug)
+        elif c == "identify":
+            await plug.identify()
+            print(f"flashing for {a.seconds:g} s")
+            await asyncio.sleep(a.seconds)  # disconnect (on return) stops the flash
         elif c == "monitor":
             got = 0
             done = asyncio.Event()

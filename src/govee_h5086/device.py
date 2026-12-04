@@ -399,6 +399,16 @@ class GoveeH5086:
         pt = await self._request(p.encode_query(p.OP_WIFI_MAC), p.OP_WIFI_MAC)
         return p.parse_wifi_mac(pt)
 
+    async def identify(self) -> None:
+        """Flash the plug's LED to help a person find the plug.
+
+        This is the same flash as the "Pairing" step in the app. The plug flashes for
+        about 30 s and then stops. ``disconnect()`` stops the flash early. Keep the
+        connection open for as long as the flash must continue. The relay and the
+        settings do not change.
+        """
+        await self._request(p.encode_identify(), p.OP_IDENTIFY)
+
     # -- settings -------------------------------------------------------------------
     async def get_child_lock(self) -> bool:
         pt = await self._request(p.encode_child_lock_query(), p.OP_CHILDLOCK_GET)

@@ -98,6 +98,7 @@ The plug acks every `33xx` write with `33xx 00…`.
 | `aa16` → same layout | indicator config | ✅ |
 | `33b5 TTTTTTTT 01 ZZ` | time sync. Unix seconds, then `01` and the UTC offset in whole hours as int8 (`fa` = −6, America/Chicago). The app sends it on every connect. Timers and the midnight rollover use plug-local time. | ✅ (`01` meaning inferred) |
 | `33b2 K×8` | per-device key that the app stores. The plug acks it. Nothing needs it. | ✅ |
+| `aab1` → `aab1 00 R×8` | **identify**: the LED flashes for about 30 s and then stops. The flash stops early when the BLE link drops. The command operates on bound and unbound plugs, with or without WiFi. During the "Pairing" step of *Add Device*, the app sends it every ~230 ms and waits for a short button press. `R×8` changes on every request. Its meaning is unknown. Encrypt the command with the session key (§1.3). | ✅ (2026-12-04) |
 
 ### 3.4 Timers: weekly schedule, stored on the plug (max 10)
 | Frame | Meaning | Status |
@@ -203,6 +204,9 @@ NTP. Countdowns (§3.5) fire on both plugs.
 - **Session start** (every time the device page opens): handshake, then `33b2`, `33b5`,
   `aa07 10`, `aa1a`, `ac01 13`, `ac01 0d`, `aa27`, `aa17`, `aab0 01`, `aab0 00`, `aa1f`,
   `aa19`, `aa16`. Then the history download on 2014/2015. Then `aa01` every 2 s.
+- **Add Device → "Pairing"** (unbound plug): the app does the handshake and then sends
+  `aab1` every ~230 ms. The LED flashes. The app waits up to 30 s for a short button
+  press. Then it stops.
 - **Cloud-only items:** friendly names, Timed-Monitoring record names, the 7-day,
   30-day and year charts, "Export data", and Smart/Auto-Run automations. Automations
   are not on-device timers. Both grow-light plugs have **no** on-device timers, so
@@ -363,7 +367,9 @@ ciphertext                                 -> plaintext[0:16]
   `aab1` (hold button -> key), `33b2`+key (authenticate), `3301 01/00` (on/off). To test next.
 
 ### Control attempt 1: legacy aab1 button-pairing FAILED (2026-12-02)
-- Encrypted `aab1` writes got **no response** on any channel.
+- Encrypted `aab1` writes got **no response** on any channel. **[SUPERSEDED 2026-12-04]**
+  These writes used the PSK, not a session key. Inside the e701/e702 session, the plug
+  replies to `aab1` and flashes its LED (identify, §3.3).
 - Holding the physical button → solid red LED = **reset gesture** (WiFi/factory reset), NOT a
   pairing-key handshake. The legacy aab1/33b2 auth does not exist on this firmware.
 - Conclusion: control authorization = whatever the Govee app does (encrypted, app-specific).

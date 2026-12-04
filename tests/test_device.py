@@ -23,6 +23,8 @@ _REPLIES = {
     # uptime 60 s, V=120.20 (0x2ef4); build_frame fills the correct checksum
     p.OP_POWER_QUERY: p.build_frame(bytes.fromhex("aa1900003c0000002ef4")),
     p.OP_POWER: p.encode_power(True),                                      # 3301 echo
+    # captured identify reply: aab1 00 + 8 opaque bytes that change on every request
+    p.OP_IDENTIFY: bytes.fromhex("aab100fb1ad842d7bc5b7f00000000000000002f"),
 }
 
 
@@ -71,6 +73,12 @@ async def plug_and_fake():
 async def test_get_state_request_response(plug_and_fake):
     plug, _ = plug_and_fake
     assert await plug.get_state() is True
+
+
+async def test_identify_sends_aab1_and_awaits_reply(plug_and_fake):
+    plug, fake = plug_and_fake
+    await plug.identify()
+    assert p.decrypt(fake.writes[-1], KEY).hex() == "aab100000000000000000000000000000000001b"
 
 
 async def test_get_power_fields(plug_and_fake):

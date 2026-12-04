@@ -59,6 +59,7 @@ def test_checksum_is_xor_of_first_19():
         (p.encode_clear_energy(), "3317010000000000000000000000000000000025"),
         (p.encode_timer_delete(1), "3315010000000000000000000000000000000027"),
         (p.encode_timesync(0x6B1107D4, -6), "33b56b1107d401fa0000000000000000000000d4"),
+        (p.encode_identify(), "aab100000000000000000000000000000000001b"),  # app capture
         (p.encode_history_request(0x6B11F470, 0x6B121090), "33016b11f4706b12109000000000000000000035"),
     ],
 )

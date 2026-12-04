@@ -65,6 +65,7 @@ OP_INDICATOR_GET = b"\xaa\x16"
 OP_INDICATOR_SET = b"\x33\x16"
 OP_CHILDLOCK_GET = b"\xaa\x1f"
 OP_CHILDLOCK_SET = b"\x33\x1f"
+OP_IDENTIFY = b"\xaa\xb1"        # flash LED ~30 s (app "Pairing" step) -> aab1 00 <8 opaque B>
 # timers (weekly schedule, on-device, max 10)
 OP_TIMER_SET = b"\x33\xb4"       # 33 b4 <idx> <action> <hh> <mm> <days>
 OP_TIMER_DELETE = b"\x33\x15"    # 33 15 <idx>  (array compacts)
@@ -247,6 +248,11 @@ def encode_child_lock(lock: bool) -> bytes:
 
 def encode_child_lock_query() -> bytes:
     return build_frame(OP_CHILDLOCK_GET)
+
+
+def encode_identify() -> bytes:
+    """``aab1``: the plug flashes its LED for ~30 s. The flash stops early if the BLE link drops."""
+    return build_frame(OP_IDENTIFY)
 
 
 def encode_countdown(turn_on: bool, hours: int, minutes: int) -> bytes:
