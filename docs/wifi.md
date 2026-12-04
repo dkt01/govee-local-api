@@ -1,99 +1,149 @@
-# H5086 WiFi analysis (Phase 1)
+# H5086 WiFi analysis (phase 1)
 
-Device: Govee H5086, IP 192.168.0.202, MAC d0:c9:07:a2:93:c0. Analysis date 2026-12-02.
-Raw evidence (gitignored): `research/data/captures/`.
+Device: Govee H5086 (plug "3"), IP 192.168.0.202, MAC d0:c9:07:a2:93:c0. Analysis
+date: 2026-12-02. Raw evidence (not in git): `research/data/captures/`.
+
+**Result:** there is no local WiFi control path for the stock firmware. Local control
+uses BLE instead (see [`protocol.md`](protocol.md)).
 
 ## 1. Listening surface: none
-- TCP connect sweep 1–65535: **no open ports**.
-- No SSDP (1900), mDNS (5353), or Govee LAN API (UDP 4001 multicast scan / 4003 devStatus) responses.
-- UDP is silently dropped (no ICMP port-unreachable), so UDP results are inconclusive, but nothing answered known probes.
-- The Govee app offers no "LAN Control" toggle for this model.
+- A TCP connect sweep of ports 1–65535 found **no open ports**.
+- SSDP (1900), mDNS (5353) and the Govee LAN API (UDP 4001 multicast scan, 4003
+  devStatus) gave no responses.
+- The plug drops UDP and sends no ICMP port-unreachable. Thus the UDP results are not
+  conclusive, but no known probe got an answer.
+- The Govee app has no "LAN Control" switch for this model.
 
 ## 2. Outbound traffic (ARP-MITM capture, `research/wifi/arp_mitm.py`)
-Boot sequence seen: DHCP → ARP → DNS (via LAN resolver 192.168.0.110) → NTP → MQTT/TLS.
+Boot sequence: DHCP → ARP → DNS (through the LAN resolver 192.168.0.110) → NTP → MQTT/TLS.
 
 | Purpose | Name | Port |
 |---|---|---|
 | Cloud control | `aqm3wd1qlc3dy-ats.iot.us-east-1.amazonaws.com` (AWS IoT Core, ATS endpoint) | TCP 8883 (MQTT over TLS) |
-| Time | `pool.ntp.org`, `time.google.com`, `ntp.aliyun.com` (queried every ~36 s until synced) | UDP 123 |
+| Time | `pool.ntp.org`, `time.google.com`, `ntp.aliyun.com` (queried about every 36 s until synced) | UDP 123 |
 
-Nothing in plaintext, no LAN peers, no multicast/IGMP. A single long-lived TLS session carries all control traffic.
+The plug sends no plaintext traffic, has no LAN peers and uses no multicast or IGMP.
+One long-lived TLS session carries all control traffic.
 
-Note: forwarding traffic through the MITM host did not work reliably; the AP appears to drop frames whose source IP does not
-match the sender MAC (anti-spoofing). Passive capture of app commands was abandoned, since the content is TLS-encrypted
-anyway.
+Forwarding through the MITM host was not reliable. The access point seems to drop
+frames whose source IP does not match the sender MAC (anti-spoofing). We stopped the
+passive capture of app commands, because TLS encrypts their content.
 
 ## 3. TLS characteristics
-**Client (plug) ClientHello:** TLS 1.2; suites only `TLS_RSA_WITH_AES_{256,128}_CBC_SHA{256,}`;
-extensions SNI, signature_algorithms (RSA PKCS#1 only), encrypt_then_mac, extended_master_secret, session_ticket.
-The fingerprint matches an mbedTLS-based embedded stack.
+**Plug ClientHello:** TLS 1.2. Cipher suites: only `TLS_RSA_WITH_AES_{256,128}_CBC_SHA{256,}`.
+Extensions: SNI, signature_algorithms (RSA PKCS#1 only), encrypt_then_mac,
+extended_master_secret, session_ticket. The fingerprint matches an embedded stack
+based on mbedTLS.
 
-**Server (AWS IoT) handshake** (checked with `openssl s_client`): presents `CN=*.iot.us-east-1.amazonaws.com`
-issued by Amazon RSA 2048 M04, and **sends a CertificateRequest**. → **Mutual TLS**: the plug authenticates with a
-per-device X.509 client certificate. We can neither impersonate the plug to AWS nor decrypt its traffic.
+**AWS IoT server handshake** (checked with `openssl s_client`): the server presents
+`CN=*.iot.us-east-1.amazonaws.com`, issued by Amazon RSA 2048 M04. It **sends a
+CertificateRequest**, so the connection uses **mutual TLS**. The plug authenticates
+with an X.509 client certificate that is unique to the device. We cannot impersonate
+the plug to AWS, and we cannot decrypt its traffic.
 
 ## 4. Server-certificate validation test (`research/wifi/tls_trust_test.py`)
-The plug's DNS lookup for the AWS hostname was spoofed to this PC, which ran a TLS server with a self-signed
-`*.iot.us-east-1.amazonaws.com` certificate.
+We spoofed the DNS answer for the AWS hostname to point to this PC. The PC ran a TLS
+server with a self-signed `*.iot.us-east-1.amazonaws.com` certificate.
 
-Result (6 connection attempts over 4 min, all identical):
+Result (6 connection attempts in 4 minutes, all identical):
 ```
 plug → ClientHello (SNI = AWS endpoint)
 pc   → ServerHello, Certificate, ServerHelloDone
-plug → FIN (32 ms later; no ClientKeyExchange, no alert) → RST
+plug → FIN (32 ms later, no ClientKeyExchange, no alert) → RST
 ```
-The plug rejects the certificate as soon as it receives it. **It validates the server certificate** (almost certainly
-against a pinned Amazon root CA). It retries about every 60 s.
+The plug rejects the certificate immediately. **It validates the server
+certificate**, almost certainly against a pinned Amazon root CA. It tries again about
+every 60 s.
 
-## 5. Firmware OTA path (cleartext HTTP?) — not present
-Historically Govee devices checked firmware over **cleartext HTTP** to
-`app.govee.com/device/rest/devices/v1/wifiCheckVersion`, returning a plain-HTTP `downloadUrl` (Include Security, 2025).
-That would have let us pull the firmware image over the wire and analyse it (no teardown).
+## 5. Firmware OTA over cleartext HTTP: not present
+Older Govee devices checked for firmware over **cleartext HTTP** at
+`app.govee.com/device/rest/devices/v1/wifiCheckVersion`. The reply contained a
+plain-HTTP `downloadUrl` (Include Security, 2025). With that flow, we could have
+downloaded the firmware image from the network and analysed it without a teardown.
 
-Tested with `research/wifi/ota_capture.py` (spoof `*.govee.com` → transparent HTTP/HTTPS proxy to the real servers):
-the plug made **no `govee.com` requests at all**. Confirmed across all captures: the H5086 resolves exactly four names —
-`aqm3wd1qlc3dy-ats.iot.us-east-1.amazonaws.com` and `pool.ntp.org` / `time.google.com` / `ntp.aliyun.com` — and nothing
-else. No cleartext HTTP, no `app.govee.com`, no OTA endpoint on the wire.
+We tested this with `research/wifi/ota_capture.py`. It spoofs `*.govee.com` and sends
+the traffic through a transparent HTTP/HTTPS proxy to the real servers. The plug sent
+**no requests to `govee.com`**. In all captures, the H5086 resolves exactly four
+names: `aqm3wd1qlc3dy-ats.iot.us-east-1.amazonaws.com`, `pool.ntp.org`,
+`time.google.com` and `ntp.aliyun.com`. We saw no cleartext HTTP, no `app.govee.com`
+and no OTA endpoint.
 
-→ The cleartext OTA flow does not apply to this device (Govee closed it post-disclosure). Firmware updates are commanded
-over the encrypted MQTT channel. **There is no network-reachable way to obtain the firmware image without hardware access.**
+The cleartext OTA flow does not apply to this device. Govee probably closed it after
+the disclosure. The plug gets firmware update commands through the encrypted MQTT
+channel. **We found no way to get the firmware image over the network without
+hardware access.**
 
-## Conclusion
-**Local WiFi control is not possible with the stock firmware without hardware access, and the software-side WiFi
-analysis is now exhausted.** Every avenue reachable over the network is locked:
-mutual TLS to AWS, server cert pinned, no listening ports, no cleartext protocol, no OTA-over-HTTP. The plug only talks to AWS IoT over
-mutually authenticated, server-validated TLS. A local broker would need either:
-- the device's private key + client cert **and** a modified trusted-CA store, i.e. flash extraction and re-flashing via
-  hardware (UART/SPI), which is out of scope (no teardown); or
-- a firmware vulnerability (not pursued).
+## 6. Android APK static analysis: blocked by a packer
+APK `com.govee.home` 7.8.01 (from apkmirror). The `classes.dex` file (29 MB)
+decompiles to only about 5 classes. All of them are `Lvirbox/StubApp$...` reflection
+stubs. The dex contains no occurrence of `govee`, `H5086`, `amazonaws` or `ptReal`.
 
-## 6. Android APK static analysis — blocked by packer
-APK `com.govee.home` 7.8.01 (apkmirror). The shipped `classes.dex` (29 MB) decompiles to only ~5 classes, all
-`Lvirbox/StubApp$...` reflection stubs. Zero occurrences of `govee`, `H5086`, `amazonaws`, `ptReal`, etc. in the dex —
-the real code is **encrypted by Virbox** (commercial app protector, anti-debug/anti-emulator/anti-root) and decrypted in
-memory at runtime by the obfuscated native lib `lib/arm64-v8a/libl68ae1757.so`.
-→ Recovering the IoT-credential flow, `ptReal`/command schema, and schedule format from the app would require runtime
-unpacking (rooted device/emulator + Frida/FART dump, defeating Virbox's protections). Not attempted; high effort.
-The app's hardcoded config (`assets/config_*.properties`) only holds Govee's own account-API hosts
-(`app2.govee.com`, `gapp.govee.com`, dev/qa variants) — the AWS IoT broker + device certs are fetched at runtime, not
-stored in the app.
+**Virbox** (a commercial app protector with anti-debug, anti-emulator and anti-root
+checks) encrypts the real code. The obfuscated native library
+`lib/arm64-v8a/libl68ae1757.so` decrypts it in memory at runtime.
+
+To recover the IoT credential flow, the `ptReal` command schema or the schedule
+format from the app, you must unpack the app at runtime. This needs a rooted device or
+emulator and a Frida or FART dump that defeats the Virbox protections. We did not try
+this, because the effort is high.
+
+The hardcoded config files (`assets/config_*.properties`) contain only the Govee
+account-API hosts (`app2.govee.com`, `gapp.govee.com` and dev/qa variants). The app
+gets the AWS IoT broker and the device certificates at runtime. It does not store
+them.
 
 ## 7. Dev/QA mode
-`assets/config.properties` has `run_mode=qa`, but that only selects which Govee *backend* the **app** talks to; it does
-not change the **plug's** firmware behaviour. A plug-side factory/dev mode (if one exists) would be gated behind the
-encrypted MQTT channel, a BLE vendor opcode, or a hardware test pad — none network-reachable given the TLS lock. There is
-no open port, cleartext protocol, or discovery service to coax into a broader-access mode. If a dev/diagnostic mode is
-reachable at all without teardown, it would be over **BLE** (the egold555 notes show undocumented `33xx` vendor opcodes),
-which is a Phase-2 (Bluetooth) investigation, not a WiFi one.
+`assets/config.properties` contains `run_mode=qa`. This setting only selects which
+Govee *backend* the **app** uses. It does not change the firmware behaviour of the
+**plug**.
 
-## NTP / clock angle (pending live confirmation)
-`research/wifi/ntp_cert_test.py` presents a fake broker cert valid 1999–2099 (so the clock can't be the rejection reason)
-while spoofing the plug's NTP to a chosen time. If the plug still drops the handshake after our Certificate, the block is
-the CA-signature pin — independent of the clock — so NTP spoofing cannot open a local path. (Expected result; not yet run
-on the device.)
+A factory or dev mode on the plug, if one exists, would be behind the encrypted MQTT
+channel, a BLE vendor opcode or a hardware test pad. None of these is reachable over
+the network, because of the TLS lock. The plug has no open port, no cleartext protocol
+and no discovery service that could give wider access. If a dev or diagnostic mode is
+reachable without a teardown, it is over **BLE**. Phase 2 (Bluetooth) covers BLE.
 
-Remaining routes:
-1. **BLE local control via a WiFi-connected bridge.** An ESP32 running ESPHome as a Bluetooth proxy near the plug: HA ↔
-   WiFi ↔ ESP32 ↔ BLE ↔ plug, fully local with no cloud. The BLE protocol is already partly documented (see Phase 2).
-2. Cloud MQTT using the account's IoT credentials (push-based, but internet-dependent).
-3. Official Govee cloud REST API v2 (simplest, rate-limited, internet-dependent).
+## 8. NTP / clock test: inconclusive, closed
+`research/wifi/ntp_cert_test.py` presents a fake broker certificate that is valid from
+1999 to 2099, so the clock cannot be the reason for a rejection. At the same time, it
+spoofs the plug's NTP to a selected time. If the plug still drops the handshake after
+our Certificate message, the block is the CA-signature pin, which does not depend on
+the clock.
+
+We ran the test twice on 2026-12-02 (spoofed time 1970-01-01 and 2040-01-01, with a
+power cycle of the plug each time). The logs show only DNS lookups. They show no
+intercepted NTP exchange and no TLS connection to the fake broker. Thus the test gave
+no result. We did not run it again, for two reasons:
+
+- the result of section 4 (rejection immediately after the Certificate message) does
+  not depend on the clock
+- the BLE path (phase 2) gives full local control
+
+## Conclusion
+**Local WiFi control is not possible with the stock firmware unless you have hardware
+access. The software-side WiFi analysis is complete.** Each path that the network can
+reach is locked:
+
+- mutual TLS to AWS
+- a pinned server certificate
+- no listening ports
+- no cleartext protocol
+- no OTA over HTTP
+
+The plug communicates only with AWS IoT, over TLS with mutual authentication and
+server validation. A local broker would need one of these:
+
+- the private key and client certificate of the device **and** a modified trusted-CA
+  store. This means flash extraction and re-flashing through hardware (UART/SPI),
+  which is out of scope (no teardown).
+- a firmware vulnerability (not pursued).
+
+Other routes:
+
+1. **BLE local control through a WiFi bridge.** Put an ESP32 that runs ESPHome as a
+   Bluetooth proxy near the plug: HA ↔ WiFi ↔ ESP32 ↔ BLE ↔ plug. This is fully local
+   and needs no cloud. Phase 2 solved the BLE protocol. See [`protocol.md`](protocol.md).
+2. Cloud MQTT with the IoT credentials of the account. It pushes updates, but it needs
+   the internet.
+3. The official Govee cloud REST API v2. It is the simplest, but it has rate limits and
+   needs the internet.

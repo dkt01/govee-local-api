@@ -2,13 +2,13 @@
 
 Reverse-engineered from Android HCI-snoop captures of the Govee Home app
 (com.govee.home 7.8.01) and live tests against four H5086 plugs running firmware
-`1.00.43` / MCU `1.02.00`. Last full pass: **2026-12-03**. Every opcode in sections
-1–5 was exercised on at least two plugs ("3" and "4"). The library in `src/govee_h5086`
-implements all of it. Golden frames in `tests/test_protocol.py` are taken from the
+`1.00.43` / MCU `1.02.00`. Last full pass: **2026-12-03**. We tested every opcode in
+sections 1–5 on at least two plugs ("3" and "4"). The library in `src/govee_h5086`
+implements all of it. The golden frames in `tests/test_protocol.py` come from the
 captures.
 
 Sections 1–6 are the authoritative reference. Appendix A is the dated investigation
-log. Some early claims in Appendix A are wrong; Appendix B lists the corrections.
+log. Some early claims in Appendix A are wrong. Appendix B lists the corrections.
 
 Status markers: **✅ verified** = seen in app captures and confirmed by live tests
 from our own code. **🟡 partial** = layout known, but some fields are unconfirmed.
@@ -47,8 +47,8 @@ open the session. A plug in the BT-only provisioning state (advert `ec0001`) als
 accepts plaintext, but you cannot rely on it (see Appendix A).
 
 ### 1.4 Link behaviour ✅
-- **Idle timeout ≈ 10 s.** The plug drops the GATT link if it gets no write for about
-  10 s (8 s idle survives; 12 s does not). The app polls `aa01` every 2 s. The library
+- **Idle timeout ≈ 10 s.** With no write for about 10 s, the plug drops the GATT link.
+  An 8 s gap is safe. A 12 s gap is not. The app polls `aa01` every 2 s. The library
   polls every 4 s.
 - When it connects, the plug sends one frame encrypted with the PSK (AES only,
   trailer `68ee40xx`) before the handshake. It is the legacy `aa01` state frame.
@@ -68,7 +68,7 @@ accepts plaintext, but you cannot rely on it (see Appendix A).
 ## 3. Opcode reference (control channel unless noted)
 
 Write = `33xx`. Query = `aaxx`, and the reply uses the same opcode. Push = `eexx`.
-Every `33xx` write is acked with `33xx 00…`.
+The plug acks every `33xx` write with `33xx 00…`.
 
 ### 3.1 Power & live data
 | Frame | Meaning | Status |
@@ -76,7 +76,7 @@ Every `33xx` write is acked with `33xx 00…`.
 | `3301 SS` | set relay, `01` on / `00` off | ✅ |
 | `aa01` → `aa01 SS` | relay state | ✅ |
 | `aa19` → / `ee19` push | live electrical data + **today's** counters (§4.1) | ✅ |
-| `3317 01` | **clear energy data**: resets today's runtime and energy, and erases the stored history ("Clear Data" in the app) | ✅ |
+| `3317 01` | **clear energy data**: resets today's runtime and energy, and deletes the stored history ("Clear Data" in the app) | ✅ |
 
 ### 3.2 Identity / versions
 | Frame | Reply | Status |
@@ -93,11 +93,11 @@ Every `33xx` write is acked with `33xx 00…`.
 | Frame | Meaning | Status |
 |---|---|---|
 | `331f 02 LL` | child lock ("Safety Lock"), `01` = locked, `00` = unlocked | ✅ |
-| `aa1f` → `aa1f 00 LL` | child-lock state. **The flag is byte 3.** Byte 2 has always read 0. `331f 01 xx` is acked but has no visible effect. | ✅ |
+| `aa1f` → `aa1f 00 LL` | child-lock state. **The flag is byte 3.** Byte 2 has always read 0. The plug acks `331f 01 xx`, but it has no visible effect. | ✅ |
 | `3316 EN SH SM EH EM MM` | indicator LED: enable, start time, end time, mode (`01` = always on, `00` = only between start and end) | ✅ |
 | `aa16` → same layout | indicator config | ✅ |
 | `33b5 TTTTTTTT 01 ZZ` | time sync. Unix seconds, then `01` and the UTC offset in whole hours as int8 (`fa` = −6, America/Chicago). The app sends it on every connect. Timers and the midnight rollover use plug-local time. | ✅ (`01` meaning inferred) |
-| `33b2 K×8` | per-device key that the app stores. Acked. Not needed for anything. | ✅ |
+| `33b2 K×8` | per-device key that the app stores. The plug acks it. Nothing needs it. | ✅ |
 
 ### 3.4 Timers: weekly schedule, stored on the plug (max 10)
 | Frame | Meaning | Status |
@@ -118,10 +118,10 @@ Every `33xx` write is acked with `33xx 00…`.
 | Frame | Meaning | Status |
 |---|---|---|
 | `3328 KK EN WWWW` | `KK` `01` = alarm power (the app notifies), `02` = shutdown power (the plug switches off). `EN` enable. `WWWW` watts (app range 0–1800). The app disables with `EN=00, WWWW=ffff`. | ✅ set/read. Trip not tested (needs a >1 kW load) |
-| `aa27` / `aa28` → / `ee27` push | 2 × `CF EN WWWW` (alarm, then shutdown). `CF` = configured flag. Factory default `00 00 0708` (1800 W). `ee27` is pushed after every `3328`. | ✅ |
-| `331a 01 MMMM IIIIIIII` | start timed monitoring for MMMM minutes. IIIIIIII is an opaque id that the app chooses. The name is stored in the cloud. | ✅ |
+| `aa27` / `aa28` → / `ee27` push | 2 × `CF EN WWWW` (alarm, then shutdown). `CF` = configured flag. Factory default `00 00 0708` (1800 W). The plug pushes `ee27` after every `3328`. | ✅ |
+| `331a 01 MMMM IIIIIIII` | start timed monitoring for MMMM minutes. IIIIIIII is an opaque id that the app chooses. The cloud stores the name. | ✅ |
 | `331a 00` | cancel monitoring | ✅ |
-| `aa1a` → / `ee1a` push | `IIIIIIII SS MMMM VVVVVV`. `SS` 00 idle / 01 running / 02 completed / 03 stopped (starting while the relay is off gives 03). Running: MMMM = minutes set, V = seconds left. Completed: MMMM = minutes that ran, V = energy? (0 in every no-load test). `ee1a` is pushed when it completes. | 🟡 energy field unverified |
+| `aa1a` → / `ee1a` push | `IIIIIIII SS MMMM VVVVVV`. `SS` 00 idle / 01 running / 02 completed / 03 stopped (starting while the relay is off gives 03). Running: MMMM = minutes set, V = seconds left. Completed: MMMM = minutes that ran, V = energy? (0 in every no-load test). The plug pushes `ee1a` when monitoring completes. | 🟡 energy field unverified |
 
 ### 3.7 Multi-frame records: `ac01 <type>`
 ```
@@ -138,7 +138,7 @@ single frame (NN=1): data = first[7 : 7+LLLL]
 
 ### 3.8 Hourly history: **history channel** (`…2014` / `…2015`)
 1. write `3302` to 2014 (**write with response**). The plug echoes `3302`.
-2. write `3301 SSSSSSSS EEEEEEEE` to 2014. Start and end unix seconds; the app aligns
+2. write `3301 SSSSSSSS EEEEEEEE` to 2014. Start and end are unix seconds. The app aligns
    them to the hour. Echo: `3301 00`. **This `3301` is on the history channel, so it
    does not conflict with the power command.**
 3. 2014 notifies `ee02` (begin). 2015 sends N data frames. 2014 notifies `ee01 NNNN`
@@ -181,7 +181,7 @@ Under load: `aa19 000149 00000f 2e84 0011 000664 52` = 119.08 V × 0.17 A × 0.8
 - `AA` action: bit 7 (`0x80`) = **enabled**, bit 0 (`0x01`) = turn ON (clear = turn OFF).
   Disable a timer by clearing bit 7. Keep the day mask.
 - `HH:MM` plug-local, 24-hour.
-- `DD` day mask: bit 7 always set; Mon=`01` Tue=`02` Wed=`04` Thu=`08` Fri=`10`
+- `DD` day mask: bit 7 is always set. Mon=`01` Tue=`02` Wed=`04` Thu=`08` Fri=`10`
   Sat=`20` Sun=`40`. **`DD = 80` (no days) = one-shot.** A one-shot fires once, then the
   plug clears its enabled bit.
 - The plug keeps a **compact array**. Writing index `< count` overwrites that entry.
@@ -194,10 +194,9 @@ Captured from the app: `33b4 00 80 0204 d1` (OFF 02:04 Mon/Fri/Sun), `33b4 01 81
 
 **Execution, verified 2026-12-03:** timers run **on the plug**, without the app or the
 cloud. On plug "3" (on WiFi), a one-shot OFF and a weekly ON each switched the relay at
-the set minute. On plug "4" (**not** joined to WiFi), timers were stored, read back
-and evaluated (a one-shot cleared its enabled bit at its time), but the relay did not
-switch. This happened for timers set by the app and by our code, with the time-sync
-done. So timer execution seems to need a WiFi-provisioned plug, or a clock from
+the set minute. On plug "4" (**not** joined to WiFi), the plug stored, returned and
+evaluated the timers. A one-shot cleared its enabled bit at its time, but the relay did
+not switch. This happened for timers from the app and from our code, after a time sync. So timer execution seems to need a WiFi-provisioned plug, or a clock from
 NTP. Countdowns (§3.5) fire on both plugs.
 
 ## 5. App behaviour reference
@@ -225,18 +224,21 @@ NTP. Countdowns (§3.5) fire on both plugs.
 | button "clear energy data" | `3317 01` | destructive. Disable by default. |
 | statistics import | `ac01 0d`, history channel | backfill hourly energy into HA long-term statistics |
 
-Connection strategy: either connect, poll and disconnect (≤ 10 s per session, no
-keepalive), or stay connected with a keepalive under 10 s and take the `ee19` pushes.
-Use bleak-retry-connector through a Bluetooth proxy.
+Connection strategy: use one of these two methods.
+
+- Connect, poll and disconnect (≤ 10 s per session, no keepalive).
+- Stay connected with a keepalive interval under 10 s, and use the `ee19` pushes.
+
+Through a Bluetooth proxy, use bleak-retry-connector.
 
 ---
 
 ## Appendix B: corrections to the investigation log (pass 4, 2026-12-03)
 | Earlier claim (Appendix A) | Correct |
 |---|---|
-| `ee19[2:5]` = uptime; energy = free-running accumulator | **runtime today** and **energy today**. Both reset at local midnight and on `3317 01`. |
+| `ee19[2:5]` = uptime, energy = free-running accumulator | **runtime today** and **energy today**. Both reset at local midnight and on `3317 01`. |
 | `33b0 EN HHLL` = enable + minutes (u16) | `33b0 <01 auto-on / 00 auto-off> <hours> <minutes>`. `00 00` cancels. The old capture `33b0 01 0001` was "auto-on in 1 min". |
-| Timers have no BLE read-back; probably cloud-managed | Read back with `ac01 13` / `aa13` / `aa12`. They fire on the plug (on a WiFi-connected plug, §4.2). |
+| Timers have no BLE read-back, probably cloud-managed | Read back with `ac01 13` / `aa13` / `aa12`. They fire on the plug (on a WiFi-connected plug, §4.2). |
 | `aab0`/`aab4` mirror-reads return zeros | `aab0 TT` returns countdown + remaining seconds when one is active. |
 | Day-mask `0x80` = "enabled" | Enabled is bit 7 of the **action** byte. Bit 7 of the day mask is always set, and `80` alone = one-shot. |
 | `3315 00` = "clear schedule" | `3315 <index>` deletes one entry. The array compacts. |
